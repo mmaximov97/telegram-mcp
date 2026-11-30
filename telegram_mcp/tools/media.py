@@ -1,6 +1,82 @@
 """Media MCP tools."""
 
+import asyncio
+import os
+import shutil
+import subprocess
+import tempfile
+
+from telethon.tl.types import DocumentAttributeVideo
+
 from telegram_mcp.runtime import *
+
+VIDEO_SUFFIXES = {".mp4", ".mov", ".mkv", ".webm", ".m4v"}
+
+
+def _probe_video(path: str) -> Optional[tuple[int, int, int]]:
+    """Read (duration, width, height) with ffprobe. None when it is not a readable video."""
+    ffprobe = shutil.which("ffprobe")
+    if not ffprobe:
+        return None
+    try:
+        probe = subprocess.run(
+            [
+                ffprobe, "-v", "error", "-select_streams", "v:0",
+                "-show_entries", "stream=width,height:format=duration",
+                "-of", "default=noprint_wrappers=1:nokey=1", path,
+            ],
+            capture_output=True, text=True, timeout=60, check=True,
+        )
+        width, height, duration = probe.stdout.split()
+        return round(float(duration)), int(width), int(height)
+    except Exception:
+        return None
+
+
+def _grab_thumb(path: str, at_second: float) -> Optional[str]:
+    """Grab one JPEG frame to use as the video preview. Caller deletes the file."""
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        return None
+    handle, thumb = tempfile.mkstemp(suffix=".jpg")
+    os.close(handle)
+    try:
+        subprocess.run(
+            [
+                ffmpeg, "-nostdin", "-loglevel", "error", "-y",
+                "-ss", str(at_second), "-i", path,
+                "-frames:v", "1", "-vf", "scale=320:-2", thumb,
+            ],
+            capture_output=True, timeout=120, check=True,
+        )
+        if os.path.getsize(thumb):
+            return thumb
+    except Exception:
+        pass
+    os.unlink(thumb)
+    return None
+
+
+def _video_send_kwargs(path: Path) -> tuple[dict, Optional[str]]:
+    """Telethon kwargs that make Telegram play an mp4 inline, plus the thumb file to clean up.
+
+    Without DocumentAttributeVideo the same file arrives as a plain document: Telethon
+    reads those dimensions via hachoir, which is not installed here, so ffprobe fills them in.
+    """
+    if path.suffix.lower() not in VIDEO_SUFFIXES:
+        return {}, None
+    probed = _probe_video(str(path))
+    if not probed:
+        return {}, None
+    duration, width, height = probed
+    kwargs = {
+        "attributes": [DocumentAttributeVideo(duration, width, height, supports_streaming=True)],
+        "supports_streaming": True,
+    }
+    thumb = _grab_thumb(str(path), min(duration / 2, 60))
+    if thumb:
+        kwargs["thumb"] = thumb
+    return kwargs, thumb
 
 
 @mcp.tool(annotations=ToolAnnotations(title="Send File", openWorldHint=True, destructiveHint=True))
@@ -44,7 +120,14 @@ async def send_file(
         if path_error:
             return path_error
         entity = await resolve_entity(chat_id, cl)
-        await cl.send_file(entity, str(safe_path), caption=caption, reply_to=topic_id)
+        video_kwargs, thumb = await asyncio.to_thread(_video_send_kwargs, safe_path)
+        try:
+            await cl.send_file(
+                entity, str(safe_path), caption=caption, reply_to=topic_id, **video_kwargs
+            )
+        finally:
+            if thumb:
+                os.unlink(thumb)
         return f"File sent to chat {chat_id} from {safe_path}."
     except Exception as e:
         return log_and_format_error(

@@ -1002,3 +1002,17 @@ async def test_list_roots_unexpected_error_denies_without_opt_in(tmp_path, monke
     )
     assert status == runtime.ROOTS_STATUS_ERROR
     assert roots == []
+
+
+@pytest.mark.asyncio
+async def test_readonly_without_account_uses_default_when_configured(monkeypatch):
+    """TELEGRAM_DEFAULT_ACCOUNT: чтение без account идёт в один аккаунт, а не веером по всем
+    (веер давал [morpheus] GEN-ERR-… на каждый чат, где второго аккаунта нет). Запись без account — по-прежнему ошибка."""
+    async def tool(account=None):
+        return account
+    monkeypatch.setattr(runtime, "clients", {"work": object(), "personal": object()})
+    monkeypatch.setenv("TELEGRAM_DEFAULT_ACCOUNT", "Work")
+    assert await runtime.with_account(readonly=True)(tool)() == "work"
+    assert "required" in await runtime.with_account(readonly=False)(tool)()
+    monkeypatch.setenv("TELEGRAM_DEFAULT_ACCOUNT", "nope")  # неизвестная метка — прежний веер
+    assert await runtime.with_account(readonly=True)(tool)() == "[work]\nwork\n\n[personal]\npersonal"

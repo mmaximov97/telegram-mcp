@@ -1,5 +1,6 @@
 """Contacts MCP tools."""
 
+from telegram_mcp.rich_text import message_text
 from telegram_mcp.runtime import *
 from typing import Optional
 
@@ -284,7 +285,7 @@ async def get_last_interaction(contact_id: Union[int, str], account: Optional[st
                 {
                     "date": msg.date,
                     "from": "You" if msg.out else contact_name,
-                    "text": sanitize_user_content(msg.message),
+                    "text": sanitize_user_content(message_text(msg)),
                 }
             )
 

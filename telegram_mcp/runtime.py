@@ -8,6 +8,7 @@ import sqlite3
 import logging
 import mimetypes
 import unicodedata
+from telegram_mcp.rich_text import message_text
 from contextlib import contextmanager
 from difflib import SequenceMatcher
 from datetime import datetime, timedelta, timezone
@@ -25,6 +26,11 @@ from pythonjsonlogger import jsonlogger
 from telethon import TelegramClient, functions, types, utils
 from telethon.errors import AuthKeyDuplicatedError
 from telethon.sessions import StringSession
+
+from telegram_mcp import compat_layers
+
+compat_layers.install()
+
 from telethon.tl.types import (
     User,
     Chat,
@@ -512,6 +518,13 @@ def with_account(readonly=False):
                 labels = ", ".join(clients.keys())
                 return f"Error: 'account' is required. Available accounts: {labels}"
 
+            # TELEGRAM_DEFAULT_ACCOUNT: чтение без account — в один аккаунт, без веера по всем
+            default = os.environ.get("TELEGRAM_DEFAULT_ACCOUNT", "").strip().lower()
+            if default in clients:
+                kw = dict(kwargs)
+                kw["account"] = default
+                return await fn(*args, **kw)
+
             # Read-only fan-out to all accounts concurrently
             async def _call_for(label):
                 kw = dict(kwargs)
@@ -650,8 +663,8 @@ EXTENSION_ALLOWLISTS: dict[str, set[str]] = {
     "edit_chat_photo": {".jpg", ".jpeg", ".png", ".webp"},
 }
 MAX_FILE_BYTES: dict[str, int] = {
-    "send_file": 200 * 1024 * 1024,  # 200 MB
-    "upload_file": 200 * 1024 * 1024,
+    "send_file": 2000 * 1024 * 1024,  # 2 GB, Telegram's own cap for non-Premium
+    "upload_file": 2000 * 1024 * 1024,
     "send_voice": 100 * 1024 * 1024,
     "send_sticker": 10 * 1024 * 1024,
     "set_profile_photo": 50 * 1024 * 1024,
@@ -1371,7 +1384,7 @@ def format_message(message) -> Dict[str, Any]:
     result = {
         "id": message.id,
         "date": message.date.isoformat(),
-        "text": sanitize_user_content(message.message),
+        "text": sanitize_user_content(message_text(message)),
     }
 
     if message.from_id:

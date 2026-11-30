@@ -405,7 +405,8 @@ async def edit_chat_photo(
         elif isinstance(entity, Chat):
             # For basic groups, use EditChatPhotoRequest with InputChatUploadedPhoto
             input_photo = InputChatUploadedPhoto(file=uploaded_file)
-            await cl(functions.messages.EditChatPhotoRequest(chat_id=chat_id, photo=input_photo))
+            # basic groups take the bare id (entity.id), not the marked -100…/-… form
+            await cl(functions.messages.EditChatPhotoRequest(chat_id=entity.id, photo=input_photo))
         else:
             return f"Cannot edit photo for this entity type ({type(entity)})."
 
