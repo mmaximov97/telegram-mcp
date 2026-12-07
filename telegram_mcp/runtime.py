@@ -30,6 +30,7 @@ from telethon.sessions import StringSession
 from telegram_mcp import compat_layers
 
 compat_layers.install()
+compat_layers.install_tolerant_reader()
 
 from telethon.tl.types import (
     User,
