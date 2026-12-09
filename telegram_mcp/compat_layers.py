@@ -293,16 +293,23 @@ def _looks_like_channel(obj):
 
 
 def _tolerant_tgread_object(self):
+    # 09.12.2026: inside a fallback attempt nested reads must not fall back again, or each
+    # nesting level is re-read by every reader (3**depth) and the event loop spins forever.
+    if getattr(self, "_compat_in_fallback", False):
+        return _original_tgread_object(self)
     start = self.tell_position()
     try:
         return _original_tgread_object(self)
     except TypeNotFoundError as exc:
         for reader_cls in _CHANNEL_READERS:
             self.set_position(start + 4)
+            self._compat_in_fallback = True
             try:
                 obj = reader_cls.from_reader(self)
             except Exception:
                 continue
+            finally:
+                self._compat_in_fallback = False
             if _looks_like_channel(obj):
                 log.warning("unknown TL constructor 0x%08x read as %s", exc.invalid_constructor_id, reader_cls.__name__)
                 return obj

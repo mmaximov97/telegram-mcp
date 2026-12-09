@@ -1,5 +1,6 @@
 """Channel из разных слоёв Telegram и незнакомый конструктор (07.12.2026)."""
 import struct
+import time
 from datetime import datetime, timezone
 
 import pytest
@@ -35,3 +36,26 @@ def test_unknown_constructor_read_as_channel_when_it_fits():
 def test_unknown_constructor_still_fails_on_garbage():
     with pytest.raises(TypeNotFoundError):
         BinaryReader(struct.pack("<I", 0xDEADBEEF) + b"\x00" * 8).tgread_object()
+
+
+def _nested_unknown(depth):
+    """Unknown constructor whose Channel body carries, as photo, another unknown one — depth deep.
+
+    09.12.2026: nested fallback reads re-entered the fallback, so each level was parsed three
+    times over (3**depth); two live servers spun at 100% CPU and stopped answering.
+    """
+    ch = types.Channel(id=1, title="x", photo=types.ChatPhotoEmpty(),
+                       date=datetime(2026, 12, 7, tzinfo=timezone.utc))
+    raw, empty = bytes(ch), bytes(types.ChatPhotoEmpty())
+    i = raw.index(empty)
+    blob = empty
+    for _ in range(depth):
+        blob = struct.pack("<I", 0xDEADBEEF) + raw[4:i] + blob + raw[i + len(empty):]
+    return blob
+
+
+def test_nested_unknown_constructors_fail_fast():
+    started = time.monotonic()
+    with pytest.raises(TypeNotFoundError):
+        BinaryReader(_nested_unknown(12)).tgread_object()
+    assert time.monotonic() - started < 1.0
